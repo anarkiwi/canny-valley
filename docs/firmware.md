@@ -29,12 +29,9 @@ selects its CV path when the firmware field starts with `CV`
 Interrupt priorities: sample clock (Timer2) 7, USB 4, millisecond tick
 lowest.
 
-TinyUSB 0.21.0 compares the bTag of `INITIATE_ABORT_BULK_IN`/`_OUT` with
-`wValue & 0x7F`, so a host abort of a transfer with bTag >= 128 is refused
-and the device stays waiting to transmit with bulk-OUT unarmed (pyvisa-py
-aborts after every read timeout and counts bTag 1–255).
-`patches/tinyusb/class/usbtmc/usbtmc_device.c.patch` compares all 8 bits
-(USBTMC Table 15); only the USB488 `READ_STATUS_BYTE` tag is 7-bit.
+Upstream TinyUSB now compares the 8-bit bTag of `INITIATE_ABORT_BULK_IN`/`_OUT`
+correctly, so the former bTag patch is gone; `patches/tinyusb/` is kept empty
+for future fixes.
 
 ## Sample clock
 
