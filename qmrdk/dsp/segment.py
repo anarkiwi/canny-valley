@@ -120,13 +120,18 @@ def interpolation_matrix(pos, n):
     )
 
 
+def resample(x, pos):
+    """Frames `x[..., N]` interpolated at the fractional positions `pos`:
+    `[..., *pos.shape]`."""
+    n = x.shape[-1]
+    out = interpolation_matrix(pos, n) @ x.reshape(-1, n).T
+    return out.T.reshape(x.shape[:-1] + pos.shape)
+
+
 def extract_ramps(x, n0, nr, ng, first_up, period=None):
     """Ramps `[..., S, M, Nu]` of frames `x[..., N]` (§4.3), indexed by
     increasing frequency from `f0 + mu * ng / fs`. Triangle: set 0 rising, set
     1 falling time-reversed; `first_up` labels the ramp from `n0`. Sawtooth
     (`period`): one set, ramps from `n0 + j * period`, reversed if falling."""
     x = np.asarray(x, dtype=np.float64)
-    n = x.shape[-1]
-    pos = ramp_positions(n0, nr, ng, n, first_up, period)
-    out = interpolation_matrix(pos, n) @ x.reshape(-1, n).T
-    return out.T.reshape(x.shape[:-1] + pos.shape)
+    return resample(x, ramp_positions(n0, nr, ng, x.shape[-1], first_up, period))

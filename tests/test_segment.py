@@ -111,21 +111,6 @@ def test_extract_ramps_tone_at_fractional_positions(f, first_up):
     np.testing.assert_allclose(ramps[1], -expected, atol=DESIGN_ERROR)
 
 
-@pytest.mark.parametrize("first_up", [True, False])
-@pytest.mark.parametrize("n0", [0.0, 37.3, 400.81])
-def test_extract_ramps_sample_sweep_frequency_grid(n0, first_up):
-    ng = INTERP_HALF_WIDTH
-    x = ideal.if_signal(N, SWEEP, FS, n0, first_up, TAU, AMP, THETA)
-    ramps = extract_ramps(x, n0, NR, ng, first_up)
-    f = SWEEP.f0 + SWEEP.slope * (ng + np.arange(ramp_length(NR, ng))) / FS
-    expected = np.sum(
-        AMP[:, None] * np.cos(2 * np.pi * f * TAU[:, None] + THETA[:, None]), 0
-    )
-    np.testing.assert_allclose(
-        ramps, np.broadcast_to(expected, ramps.shape), atol=DESIGN_ERROR * AMP.sum()
-    )
-
-
 def test_extract_ramps_short_frame_is_empty():
     assert extract_ramps(np.zeros(400), 0.0, NR, 0, True).shape == (
         2,
@@ -165,18 +150,29 @@ def test_saw_ramp_positions_index_increasing_frequency(n0, first_up):
 
 
 @pytest.mark.parametrize("first_up", [True, False])
-def test_saw_extract_ramps_sample_sweep_frequency_grid(first_up):
-    ng, n0 = INTERP_HALF_WIDTH, 21.37
-    x = ideal.if_signal(N, SAW, FS, n0, first_up, TAU, AMP, THETA)
-    ramps = extract_ramps(np.stack([x, -x]), n0, SAW_NR, ng, first_up, SAW_P)
-    f = SAW.f0 + SAW.slope * (ng + np.arange(ramp_length(SAW_NR, ng))) / FS
+@pytest.mark.parametrize(
+    "sweep, nr, period, n0",
+    [
+        (SWEEP, NR, None, 0.0),
+        (SWEEP, NR, None, 37.3),
+        (SWEEP, NR, None, 400.81),
+        (SAW, SAW_NR, SAW_P, 21.37),
+    ],
+)
+def test_extract_ramps_sample_sweep_frequency_grid(sweep, nr, period, n0, first_up):
+    ng = INTERP_HALF_WIDTH
+    x = ideal.if_signal(N, sweep, FS, n0, first_up, TAU, AMP, THETA)
+    ramps = extract_ramps(np.stack([x, -x]), n0, nr, ng, first_up, period)
+    f = sweep.f0 + sweep.slope * (ng + np.arange(ramp_length(nr, ng))) / FS
     expected = np.sum(
         AMP[:, None] * np.cos(2 * np.pi * f * TAU[:, None] + THETA[:, None]), 0
     )
-    assert ramps.shape[:2] == (2, 1) and ramps.shape[2] >= 4
-    tol = DESIGN_ERROR * AMP.sum()
+    assert ramps.shape[:2] == (2, 2 if period is None else 1)
+    assert ramps.shape[2] >= 4
     np.testing.assert_allclose(
-        ramps[0], np.broadcast_to(expected, ramps.shape[1:]), atol=tol
+        ramps[0],
+        np.broadcast_to(expected, ramps.shape[1:]),
+        atol=DESIGN_ERROR * AMP.sum(),
     )
     np.testing.assert_allclose(ramps[1], -ramps[0], atol=1e-12)
 

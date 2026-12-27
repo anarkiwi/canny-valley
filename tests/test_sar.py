@@ -7,7 +7,7 @@ import pytest
 from scipy.optimize import brentq
 from scipy.signal import get_window
 
-from qmrdk.calib import window_lobes
+from qmrdk.calib import _three_db_width, window_lobes
 from qmrdk.config import Calibration, ScanGeometry, Sweep
 from qmrdk.constants import C
 from qmrdk.dsp.convert import codes_to_volts
@@ -59,16 +59,6 @@ def _three_db_bins(window, n):
     return 2 * n * brentq(gain, 1e-6, 1.0 / n * 2)
 
 
-def _three_db_width(cut, step):
-    p = np.abs(cut) ** 2 / np.max(np.abs(cut) ** 2)
-    i = int(np.argmax(p))
-    lo = i - np.argmax(p[i::-1] < 0.5)
-    hi = i + np.argmax(p[i:] < 0.5)
-    left = lo + (0.5 - p[lo]) / (p[lo + 1] - p[lo])
-    right = hi - 1 + (p[hi - 1] - 0.5) / (p[hi - 1] - p[hi])
-    return (right - left) * step
-
-
 @pytest.mark.parametrize("window, aperture", [("boxcar", None), ("hann", "hann")])
 def test_point_response(dense, window, aperture):
     x_pos, codes = dense
@@ -95,8 +85,8 @@ def test_point_response(dense, window, aperture):
     down = C / (2 * SWEEP.slope * nu / CAL.fs)
     cross = C / f_m * TARGET[1] / (2 * length)
     assert abs(gx[ix] - TARGET[0]) < cross / 2 and abs(gy[iy] - TARGET[1]) < down / 2
-    wy = _three_db_width(img.image[:, ix], step)
-    wx = _three_db_width(img.image[iy], step)
+    wy = _three_db_width(np.abs(img.image[:, ix]) ** 2, step)
+    wx = _three_db_width(np.abs(img.image[iy]) ** 2, step)
     np.testing.assert_allclose(wy, down * _three_db_bins(window, nu), rtol=0.01)
     np.testing.assert_allclose(
         wx, cross * _three_db_bins(aperture or "boxcar", x_pos.size), rtol=0.01

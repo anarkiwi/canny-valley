@@ -25,10 +25,10 @@ from qmrdk.dsp.sar import PhaseHistory, backproject, form_image, phase_history
 from qmrdk.dsp.segment import (
     INTERP_HALF_WIDTH,
     extract_ramps,
-    interpolation_matrix,
     mirror_turnaround,
     ramp_length,
     ramp_positions,
+    resample,
     turnaround_positions,
 )
 from qmrdk.recording import Recording
@@ -132,21 +132,24 @@ def _centred_ramps(x, n0, nr, guard):
         np.floor(pos[:, -1]) + INTERP_HALF_WIDTH <= n - 1
     )
     j, pos = j[ok], pos[ok]
-    out = interpolation_matrix(pos, n) @ x.reshape(-1, n).T
-    return out.T.reshape(x.shape[:-1] + pos.shape), j
+    return resample(x, pos), j
+
+
+def _mirror_pairs(x, n0, nr, d):
+    """Frame `x` at the offsets `d` before and after each interior turnaround
+    `n0 + k nr` that reaches them inside the frame: two `[K, D]` arrays."""
+    n = x.size
+    nk = turnaround_positions(n0, nr, n)[1:]
+    reach = d[-1] + INTERP_HALF_WIDTH
+    nk = nk[(nk - reach >= 0) & (nk + reach <= n - 1)]
+    v = resample(x, np.concatenate([nk[:, None] - d, nk[:, None] + d]))
+    return v[: nk.size], v[nk.size :]
 
 
 def _mirror_score(x, n0, nr, guard):
     """Normalised mirror correlation of frame `x` about the interior
     turnarounds `n0 + k nr`, over `guard <= d < nr / 2`."""
-    n = x.size
-    d = np.arange(guard, int(nr // 2))
-    nk = turnaround_positions(n0, nr, n)[1:]
-    reach = d[-1] + INTERP_HALF_WIDTH
-    nk = nk[(nk - reach >= 0) & (nk + reach <= n - 1)]
-    pos = np.concatenate([nk[:, None] - d, nk[:, None] + d])
-    v = (interpolation_matrix(pos, n) @ x).reshape(pos.shape)
-    a, b = v[: nk.size], v[nk.size :]
+    a, b = _mirror_pairs(x, n0, nr, np.arange(guard, int(nr // 2)))
     return float(np.sum(a * b) / np.sqrt(np.sum(a * a) * np.sum(b * b)))
 
 
@@ -404,20 +407,13 @@ def estimate_guard(frames, sweep, cal, window="hann", zpad=4, taps=EQ_TAPS):
     beyond the window main lobe of zero range (frames high-passed there)."""
     _triangle(sweep, "guard")
     x, noise_var, k_frames = _frame_stats(frames)
-    n = x.shape[-1]
     nr = cal.nr(sweep)
     half = int(nr // 2)
     lobe, _, psl = window_lobes(window, ramp_length(nr, 0))
     x = _highpass(x, lobe / ramp_length(nr, 0))
-    d = np.arange(-taps, half + taps)
-    nk = turnaround_positions(cal.n0, nr, n)[1:]
-    reach = d[-1] + INTERP_HALF_WIDTH
-    nk = nk[(nk - reach >= 0) & (nk + reach <= n - 1)]
-    if nk.size < 2:
+    a, b = _mirror_pairs(x, cal.n0, nr, np.arange(-taps, half + taps))
+    if a.shape[0] < 2:
         raise ValueError("guard estimation needs two interior turnarounds")
-    pos = np.concatenate([nk[:, None] - d, nk[:, None] + d])
-    v = (interpolation_matrix(pos, n) @ x).reshape(pos.shape)
-    a, b = v[: nk.size], v[nk.size :]
     lags = np.arange(-taps, taps + 1)
     settled = np.arange(half // 2, half)
     full = np.arange(half)
@@ -1101,7 +1097,7 @@ def calibrate_sim(
     sled_sigma=0.0,
 ):
     """Steps 1–4 on the simulated board `hw` from nominal constants and the
-    measured baseline; reflector at `target` (default `default_target`)."""
+    antenna baseline; reflector at `target` (default `default_target`)."""
     target = default_target(geometry, length) if target is None else target
     radar, sled = sim_devices(hw, sweep, geometry, target, seed, sled_sigma)
     baseline = float(abs(hw.rx_offset[0] - hw.tx_offset[0]))

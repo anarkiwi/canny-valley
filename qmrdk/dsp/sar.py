@@ -10,8 +10,12 @@ from scipy.signal import get_window
 
 from qmrdk.constants import C
 from qmrdk.dsp.convert import as_volts
-from qmrdk.dsp.range import centre_frequency, range_axis, range_spectrum
-from qmrdk.dsp.segment import extract_ramps
+from qmrdk.dsp.range import (
+    centre_frequency,
+    range_axis,
+    range_spectrum,
+    sweep_ramps,
+)
 
 
 @dataclasses.dataclass
@@ -47,11 +51,7 @@ def phase_history(
     (mean ramp `[Nu]` or `[P, Nu]` of an empty-scene scan) is subtracted, None
     leaves the ramps unchanged.
     """
-    ramps = extract_ramps(
-        as_volts(codes), cal.n0, cal.nr(sweep), cal.ng, first_up, cal.period(sweep)
-    )
-    if ramps.shape[-2] == 0:
-        raise ValueError("frames hold no complete ramp of each direction")
+    ramps = sweep_ramps(as_volts(codes), sweep, cal, first_up)
     mean = ramps.mean(axis=(-3, -2))
     if isinstance(background, str):
         if background != "mean":

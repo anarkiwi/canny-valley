@@ -179,26 +179,20 @@ def test_if_group_delay():
     assert cal.nr(SWEEP) == hw.nr(SWEEP)
 
 
-def _step_closed(tau, zeta, w):
+def _closed(tau, zeta, w):
+    """Closed-form (unit-slope ramp error, unit step response) of the
+    second-order loop of damping `zeta` and natural frequency `w`."""
     if zeta < 1:
         wd = w * np.sqrt(1 - zeta**2)
-        return 1 - np.exp(-zeta * w * tau) * (
-            np.cos(wd * tau) - zeta * w / wd * np.sin(wd * tau)
-        )
+        return np.exp(-zeta * w * tau) * np.sin(wd * tau) / wd, 1 - np.exp(
+            -zeta * w * tau
+        ) * (np.cos(wd * tau) - zeta * w / wd * np.sin(wd * tau))
     if zeta == 1:
-        return 1 - np.exp(-w * tau) * (1 - w * tau)
+        return tau * np.exp(-w * tau), 1 - np.exp(-w * tau) * (1 - w * tau)
     l1, l2 = -zeta * w + w * np.sqrt(zeta**2 - 1), -zeta * w - w * np.sqrt(zeta**2 - 1)
-    return 1 - (l1 * np.exp(l1 * tau) - l2 * np.exp(l2 * tau)) / (l1 - l2)
-
-
-def _ramp_error_closed(tau, zeta, w):
-    if zeta < 1:
-        wd = w * np.sqrt(1 - zeta**2)
-        return np.exp(-zeta * w * tau) * np.sin(wd * tau) / wd
-    if zeta == 1:
-        return tau * np.exp(-w * tau)
-    l1, l2 = -zeta * w + w * np.sqrt(zeta**2 - 1), -zeta * w - w * np.sqrt(zeta**2 - 1)
-    return (np.exp(l1 * tau) - np.exp(l2 * tau)) / (l1 - l2)
+    return (np.exp(l1 * tau) - np.exp(l2 * tau)) / (l1 - l2), 1 - (
+        l1 * np.exp(l1 * tau) - l2 * np.exp(l2 * tau)
+    ) / (l1 - l2)
 
 
 @pytest.mark.parametrize("zeta", [0.3, 0.7, 1.0, 1.6])
@@ -207,7 +201,7 @@ def test_pll_step(zeta):
     t = np.linspace(0, 19e-3, 5001)
     jump = SWEEP.f0 - SWEEP.f1
     ref = SWEEP.f1 + jump * np.where(
-        t > hw.t_reset, _step_closed(t - hw.t_reset, zeta, 2 * np.pi * hw.pll_fn), 0
+        t > hw.t_reset, _closed(t - hw.t_reset, zeta, 2 * np.pi * hw.pll_fn)[1], 0
     )
     np.testing.assert_allclose(f_tx(SWEEP, hw, t), ref, rtol=0, atol=1e-6)
 
@@ -221,8 +215,9 @@ def test_pll_ramp_corner_and_tracking(zeta, first_up):
     tau = np.linspace(0, SWEEP.ramp_time, 3001)[:-1]
     t = hw.t_start + tau
     sign = 1 if first_up else -1
-    ref = triangle(t, SWEEP, hw, hw.f_prev) - sign * SWEEP.slope * _ramp_error_closed(
-        tau, zeta, w
+    ref = (
+        triangle(t, SWEEP, hw, hw.f_prev)
+        - sign * SWEEP.slope * _closed(tau, zeta, w)[0]
     )
     np.testing.assert_allclose(f_tx(SWEEP, hw, t), ref, rtol=0, atol=1e-5)
     mid = hw.t_start + (np.arange(1, 6) + 0.5) * SWEEP.ramp_time
@@ -323,7 +318,7 @@ def test_continuous_tracking_error_at_turnarounds(zeta, first_up):
         tau = np.linspace(0, SWEEP.ramp_time, 2001)[:-1]
         up = (k % 2 == 0) == first_up
         ref = f_cmd(SWEEP, hw, tk + tau) - (
-            (1 if up else -1) * 2 * SWEEP.slope * _ramp_error_closed(tau, zeta, w)
+            (1 if up else -1) * 2 * SWEEP.slope * _closed(tau, zeta, w)[0]
         )
         np.testing.assert_allclose(
             f_tx(SWEEP, hw, np.r_[0.0, tk + tau])[1:], ref, rtol=0, atol=1e-5
@@ -342,8 +337,8 @@ def test_saw_command_and_tracking():
     w = 2 * np.pi * hw.pll_fn
     end = hw.t_start + SAW.ramp_time
     tau = np.linspace(0, SAW.dwell, 1001)[:-1]
-    jump = -SAW.bandwidth * _step_closed(tau, 0.7, w)
-    slope = SAW.slope * _ramp_error_closed(tau, 0.7, w)
+    jump = -SAW.bandwidth * _closed(tau, 0.7, w)[1]
+    slope = SAW.slope * _closed(tau, 0.7, w)[0]
     np.testing.assert_allclose(
         f_tx(SAW, hw, end + tau), SAW.f1 + jump + slope, rtol=0, atol=1e-4
     )
