@@ -25,8 +25,10 @@ jobs:
         run: docker run --rm qmrdk:ci black --check .
       - name: lint
         run: docker run --rm qmrdk:ci pylint qmrdk tests tools
+      - name: pysayme
+        run: docker run --rm qmrdk:ci pysayme check --behaviour
       - name: test
-        run: docker run --rm qmrdk:ci pytest -n auto --cov=qmrdk --cov-report=term-missing --cov-fail-under=85
+        run: docker run --rm qmrdk:ci pytest -n auto -p no:pysayme --cov=qmrdk --cov-report=term-missing --cov-fail-under=85
   firmware:
     runs-on: ubuntu-latest
     steps:
