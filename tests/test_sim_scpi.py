@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from pyvisa import errors
 from pyvisa.constants import StatusCode
+from simboard import write_checked
 
 from qmrdk.config import Sweep
 from qmrdk.constants import FS_NOMINAL
@@ -80,9 +81,7 @@ def test_power_up(res):
     ],
 )
 def test_settings(res, board, cmd, code, key, value):
-    errs(res)
-    res.write(cmd)
-    assert errs(res) == ([] if code is None else [code])
+    write_checked(res, errs, cmd, code)
     assert board.state[key] == value
 
 

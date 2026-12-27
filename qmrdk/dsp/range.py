@@ -44,11 +44,12 @@ def centre_frequency(sweep, cal, nu):
     return sweep.f0 + sweep.slope * (cal.ng + 0.5 * (nu - 1)) / cal.fs
 
 
-def _ramps(codes, sweep, cal, first_up):
-    x = codes_to_volts(codes)
+def sweep_ramps(x, sweep, cal, first_up):
+    """Ramps (`extract_ramps`) of frames `x[..., N]` in volts at the timing of
+    `cal`; raises when no frame holds a complete ramp of each set."""
     ramps = extract_ramps(x, cal.n0, cal.nr(sweep), cal.ng, first_up, cal.period(sweep))
     if ramps.shape[-2] == 0:
-        raise ValueError("frame holds no complete ramp of each direction")
+        raise ValueError("frames hold no complete ramp of each direction")
     return ramps
 
 
@@ -60,7 +61,9 @@ def range_profile(codes, sweep, cal, coherent=True, window="hann", zpad=4):
     ramps.
     """
     first_up = True if cal.first_up is None else cal.first_up
-    spec = range_spectrum(_ramps(codes, sweep, cal, first_up), window, zpad)
+    spec = range_spectrum(
+        sweep_ramps(codes_to_volts(codes), sweep, cal, first_up), window, zpad
+    )
     if coherent:
         power = np.mean(np.abs(spec.mean(axis=-2)) ** 2, axis=-2)
     else:

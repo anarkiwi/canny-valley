@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "black", "pylint", "allantools"]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "pytest-timeout", "black", "pylint", "pysayme", "allantools"]
 
 [project.scripts]
 qmrdk = "qmrdk.cli:main"
@@ -39,3 +39,12 @@ extend-exclude = "^/firmware/radar/lib/"
 [tool.pylint.main]
 extension-pkg-allow-list = ["numba", "finufft"]
 disable = ["too-many-arguments", "too-many-positional-arguments", "too-many-locals", "too-many-instance-attributes", "too-many-statements", "too-many-branches", "invalid-name", "duplicate-code", "too-few-public-methods", "missing-function-docstring"]
+
+[tool.pysayme]
+roots = ["qmrdk", "tests", "tools"]
+strict-roots = true
+strict-reasons = true
+vectorize = true
+
+[tool.pysayme.exclude]
+"firmware/radar/lib/*" = "vendored third-party submodules (tinyusb, scpi-parser)"

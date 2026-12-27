@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+from simboard import random_source
 
 from qmrdk import cli
 from qmrdk.config import Sweep
@@ -73,14 +74,7 @@ def test_scpi(capsys):
 
 @pytest.mark.parametrize("kind", ["triangle", "tri"])
 def test_capture_round_trip(capsys, attach, tmp_path, kind):
-    rng = np.random.default_rng(3)
-    served = []
-
-    def source(n, sweep):
-        assert sweep.kind == kind
-        served.append(rng.integers(0, 65536, n, dtype=np.uint16))
-        return served[-1]
-
+    source = random_source(3)
     board = attach(SimBoard(source=source))
     board.inject("truncate")
     out = tmp_path / "rec.npz"
@@ -88,7 +82,10 @@ def test_capture_round_trip(capsys, attach, tmp_path, kind):
     code, stdout, _ = run(capsys, *argv, "--ramp-time", "10", "--type", kind)
     assert code == 0 and "3 frames of 100 samples" in stdout
     rec = Recording.load(out)
-    np.testing.assert_array_equal(rec.codes, np.stack(served[1:]))
+    assert all(sweep.kind == kind for sweep, _ in source.served)
+    np.testing.assert_array_equal(
+        rec.codes, np.stack([codes for _, codes in source.served[1:]])
+    )
     assert rec.codes.dtype == np.uint16 and np.all(np.diff(rec.t_host) >= 0)
     assert rec.sweep == Sweep(ramp_time=10e-3, kind=kind) and rec.x_pos is None
     assert rec.extra["idn"]["serial"] == "0042" and rec.extra["ref_div"] == 1
@@ -110,20 +107,11 @@ CV = "CV1.0.0"
 CV_TIMING = {"fs": 25_000.0, "n0": 0.018125, "first_up": True}
 
 
-def cv_source(served):
-    rng = np.random.default_rng(4)
-
-    def source(n, sweep, timing):
-        served.append((sweep, timing, rng.integers(0, 65536, n, dtype=np.uint16)))
-        return served[-1][2]
-
-    return source
-
-
 @pytest.mark.timeout(60)
 def test_capture_cv_records_timing(capsys, attach, tmp_path):
-    served = []
-    board = attach(SimBoard(firmware=CV, source=cv_source(served)))
+    source = random_source(4)
+    served = source.served
+    board = attach(SimBoard(firmware=CV, source=source))
     board.inject("overflow")
     out = tmp_path / "rec.npz"
     argv = ["capture", "--frames", "2", "--n", "6000", "--out", str(out)]

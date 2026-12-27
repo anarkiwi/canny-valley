@@ -16,8 +16,13 @@ from qmrdk.calib import window_lobes
 from qmrdk.config import Calibration
 from qmrdk.constants import C
 from qmrdk.dsp.convert import codes_to_volts
-from qmrdk.dsp.range import centre_frequency, range_axis, range_spectrum
-from qmrdk.dsp.segment import extract_ramps, ramp_length
+from qmrdk.dsp.range import (
+    centre_frequency,
+    range_axis,
+    range_spectrum,
+    sweep_ramps,
+)
+from qmrdk.dsp.segment import ramp_length
 from qmrdk.recording import Recording
 
 CHUNK = 256
@@ -31,11 +36,7 @@ def line_values(codes, sweep, cal, window="hann", zpad=4):
     parts = []
     for lo in tqdm(range(0, len(codes), CHUNK), desc="drift", unit="chunk"):
         x = codes_to_volts(np.asarray(codes[lo : lo + CHUNK]))
-        ramps = extract_ramps(
-            x, cal.n0, cal.nr(sweep), cal.ng, first_up, cal.period(sweep)
-        )
-        if ramps.shape[-2] == 0:
-            raise ValueError("frames hold no complete ramp of each direction")
+        ramps = sweep_ramps(x, sweep, cal, first_up)
         parts.append(range_spectrum(ramps.mean(axis=-2), window, zpad))
     return np.concatenate(parts), ramps.shape[-1]
 

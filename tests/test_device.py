@@ -6,6 +6,7 @@ import signal
 
 import numpy as np
 import pytest
+from simboard import assert_rejected, random_source
 
 from qmrdk import device, transport
 from qmrdk.config import Sweep
@@ -22,20 +23,6 @@ from qmrdk.sim.scpi import SimBoard, SimManager
 
 LONG = Sweep(ramp_time=10.0)
 CHUNK = transport.CHUNK
-
-
-def random_source(seed=0):
-    """Source of uniformly random codes; keeps every frame it served."""
-    rng = np.random.default_rng(seed)
-    served = []
-
-    def source(n, sweep):
-        del sweep
-        served.append(rng.integers(0, 65536, n, dtype=np.uint16))
-        return served[-1]
-
-    source.served = served
-    return source
 
 
 @pytest.fixture(name="board")
@@ -85,12 +72,7 @@ def test_ref_divider():
     ],
 )
 def test_validate_rejects(sweep, match, dev, board):
-    with pytest.raises(ConfigError, match=match):
-        device.validate(sweep)
-    sent = len(board.log)
-    with pytest.raises(ConfigError):
-        dev.configure(sweep)
-    assert len(board.log) == sent
+    assert_rejected(dev, board, sweep, match)
 
 
 def test_validate():
@@ -178,7 +160,7 @@ def test_rf(dev, board):
 
 @pytest.mark.parametrize("n", [1, CHUNK, CHUNK + 1, 4096])
 def test_capture_pages(n, running, board):
-    np.testing.assert_array_equal(running.capture(n), board.source.served[-1])
+    np.testing.assert_array_equal(running.capture(n), board.source.served[-1][-1])
     assert board.log[-1 - -(-n // CHUNK) :] == [f"CAPT:FRAM {n}"] + ["CAPT:FRAM?"] * -(
         -n // CHUNK
     )
@@ -187,7 +169,7 @@ def test_capture_pages(n, running, board):
 def test_capture_extends_first_timeout(board):
     with Device(manager=SimManager([board]), timeout=50) as dev:
         dev.configure(Sweep())
-        np.testing.assert_array_equal(dev.capture(4096), board.source.served[-1])
+        np.testing.assert_array_equal(dev.capture(4096), board.source.served[-1][-1])
         assert dev.transport.res.timeout == 50
 
 
@@ -205,7 +187,7 @@ def test_capture_needs_running_sweep(dev):
 @pytest.mark.parametrize("fault", ["nonhex", "truncate", "not_ready", "stall"])
 def test_capture_recovers(fault, running, board):
     board.inject(fault)
-    np.testing.assert_array_equal(running.capture(100), board.source.served[-1])
+    np.testing.assert_array_equal(running.capture(100), board.source.served[-1][-1])
     assert len(board.source.served) == 2 and board.log.count("CAPT:FRAM 100") == 2
     assert not board.errs and board.rf
 
@@ -223,7 +205,7 @@ def test_capture_gives_up_with_rf_off(running, board):
 def test_capture_after_disconnect(running, board):
     sweep = running.configure(LONG)
     board.inject("disconnect")
-    np.testing.assert_array_equal(running.capture(64), board.source.served[-1])
+    np.testing.assert_array_equal(running.capture(64), board.source.served[-1][-1])
     assert board.boot == 1 and board.sweep == sweep and board.rf
     assert running.boot_errors == [(-500, "Power on")]
 
@@ -253,7 +235,7 @@ def test_leave_rf_on(board):
 
 def test_capture_many(running, board):
     codes, t_host, temp = running.capture_many(40, 3)
-    np.testing.assert_array_equal(codes, np.stack(board.source.served))
+    np.testing.assert_array_equal(codes, np.stack([s[-1] for s in board.source.served]))
     assert codes.shape == (3, 40) and np.all(np.diff(t_host) >= 0) and temp is None
 
 

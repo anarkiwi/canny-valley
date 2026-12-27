@@ -7,6 +7,7 @@ import dataclasses
 import numpy as np
 import pytest
 from pyvisa import errors
+from simboard import assert_rejected, random_source, write_checked
 
 from qmrdk import device, transport
 from qmrdk.config import Calibration, Sweep, Timing
@@ -32,19 +33,6 @@ pytestmark = pytest.mark.timeout(120)
 CV = "CV1.0.0"
 FS = 25_000.0
 Q = F_REF / 2**24
-
-
-def random_source(seed=0):
-    """CV source of random codes; keeps every call's arguments and codes."""
-    rng = np.random.default_rng(seed)
-    served = []
-
-    def source(n, sweep, timing):
-        served.append((sweep, timing, rng.integers(0, 65536, n, dtype=np.uint16)))
-        return served[-1][2]
-
-    source.served = served
-    return source
 
 
 def realised(f0, f1, ramp, r=800):
@@ -143,9 +131,7 @@ def test_power_up(res, board):
     ],
 )
 def test_settings(res, cmd, code, query, value):
-    errs(res)
-    res.write(cmd)
-    assert errs(res) == ([] if code is None else [code])
+    write_checked(res, errs, cmd, code)
     assert res.query(query) == value
 
 
@@ -377,12 +363,7 @@ def test_connect(board):
     ],
 )
 def test_validate_rejects(sweep, match, dev, board):
-    with pytest.raises(ConfigError, match=match):
-        device.validate(sweep, dev.limits, dev.fs)
-    sent = len(board.log)
-    with pytest.raises(ConfigError):
-        dev.configure(sweep)
-    assert len(board.log) == sent
+    assert_rejected(dev, board, sweep, match, dev.limits, dev.fs)
 
 
 def test_validate_stock_refuses_saw():

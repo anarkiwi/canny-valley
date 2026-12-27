@@ -56,14 +56,11 @@ def hx(P, ta, ra):
     return a @ b / (np.linalg.norm(a) * np.linalg.norm(b))
 
 
-def te(eps, c):
+def fresnel(eps, c):
+    """Fresnel (TE, TM) reflection factors of permittivity `eps` at incidence
+    cosine `c`."""
     root = np.sqrt(eps - 1 + c * c)
-    return (c - root) / (c + root)
-
-
-def tm(eps, c):
-    root = np.sqrt(eps - 1 + c * c)
-    return (root - eps * c) / (root + eps * c)
+    return (c - root) / (c + root), (root - eps * c) / (root + eps * c)
 
 
 def flip(p, axis, plane=0.0):
@@ -134,7 +131,7 @@ def test_ground_bounce(prop):
     legs = []
     for a in (TX, RX):
         L, Lg = np.linalg.norm(P - a), np.linalg.norm(P - flip(a, 2))
-        gam = te(SOIL, (P[2] + a[2]) / Lg)
+        gam = fresnel(SOIL, (P[2] + a[2]) / Lg)[0]
         legs.append([(L, field(a, P, b), 0), (Lg, gam * field(a, flip(P, 2), b), 1)])
     want = [
         (lt + lr, K1 * math.sqrt(0.5) * et * er * hx(P, TX, RX) / (lt * lr), kt | kr)
@@ -144,7 +141,7 @@ def test_ground_bounce(prop):
     rxi = flip(RX, 2)
     L = np.linalg.norm(TX - rxi)
     R = TX + (rxi - TX) * TX[2] / (TX[2] + RX[2])
-    gam = te(SOIL, (TX[2] + RX[2]) / L)
+    gam = fresnel(SOIL, (TX[2] + RX[2]) / L)[0]
     want.append((L, K2 * gam * field(TX, R, b) * field(RX, R, b) / L, 2))
     assert all(w[1] != 0 for w in want)
     p = prop.paths(g, TX, RX, LAM, prop.Antenna(elevation=-30.0))
@@ -157,7 +154,7 @@ def test_wall_ghost(prop):
     legs = []
     for a in (TX, RXH):
         L, Lw = np.linalg.norm(P - a), np.linalg.norm(P - flip(a, 1, 12))
-        gam = -tm(CONCRETE, (24 - a[1] - P[1]) / Lw)
+        gam = -fresnel(CONCRETE, (24 - a[1] - P[1]) / Lw)[1]
         legs.append(
             [
                 (L, field(a, P), 0, a),
@@ -170,7 +167,7 @@ def test_wall_ghost(prop):
         for lr, er, kr, ra in legs[1]
     ]
     L = np.linalg.norm(TX - flip(RXH, 1, 12))
-    gam = -tm(CONCRETE, (24 - TX[1] - RXH[1]) / L)
+    gam = -fresnel(CONCRETE, (24 - TX[1] - RXH[1]) / L)[1]
     amp = K2 * gam * field(TX, flip(RXH, 1, 12)) * field(RXH, flip(TX, 1, 12)) / L
     want.append((L, amp, 2))
     assert_paths(prop.paths(g, TX, RXH, LAM), want)
@@ -273,7 +270,7 @@ def test_dihedral(prop):
     a = np.array([0.0, 0.0, 1.0])
     L = 2 * math.sqrt(101.0)
     corner = np.array([0.0, 10.0, 0.0])
-    dihedral = K2 * te(SOIL, 2 / L) * field(a, corner) ** 2 / L
+    dihedral = K2 * fresnel(SOIL, 2 / L)[0] * field(a, corner) ** 2 / L
     want = [(20.0, K2 * G0 / 20.0, 2), (L, dihedral, 2)]
     assert_paths(prop.paths(g, a, a, LAM), want)
     rx = a + (0, 0, 0.2)
@@ -284,7 +281,7 @@ def test_dihedral(prop):
     p = prop.paths(g, a, rx, LAM)
     hit = np.isclose(p.delay * C, L, rtol=1e-12)
     assert hit.sum() == 1 and len(p) == 2
-    want = K2 * te(SOIL, 2.2 / L) * field(a, p1) * field(rx, p2) / L
+    want = K2 * fresnel(SOIL, 2.2 / L)[0] * field(a, p1) * field(rx, p2) / L
     assert p.amp[hit][0] == pytest.approx(want, rel=1e-9)
 
 
@@ -312,7 +309,7 @@ def test_wall_reflection_hpol(prop, d, x):
     ant = prop.Antenna(beamwidth=WIDE)
     gam = effective(prop.paths(g, tx, rx, LAM, ant), tx, rx, np.array([0, d, 1.0]), ant)
     c = d / math.hypot(x, d)
-    assert gam == pytest.approx(-tm(eps, c), abs=1e-12)
+    assert gam == pytest.approx(-fresnel(eps, c)[1], abs=1e-12)
     if x == 2 * d:
         assert abs(gam) < 1e-12
     if d < 0.1:
@@ -333,7 +330,9 @@ def test_ground_two_ray(prop, pol, h, x):
     ant = prop.Antenna(beamwidth=WIDE, elevation=-90.0)
     gam = effective(prop.paths(g, tx, rx, LAM, ant), tx, rx, np.zeros(3), ant)
     c = h / math.hypot(x, h)
-    assert gam == pytest.approx(te(eps, c) if pol == "h" else -tm(eps, c), abs=1e-12)
+    assert gam == pytest.approx(
+        fresnel(eps, c)[0] if pol == "h" else -fresnel(eps, c)[1], abs=1e-12
+    )
     if pol == "v" and x == 2 * h:
         assert abs(gam) < 1e-12
     if h < 0.1:
@@ -405,7 +404,9 @@ def two_ray(points, s, a, ground):
         legs = [(np.linalg.norm(P - a), field(a, P))]
         if ground is not None:
             Lg = np.linalg.norm(P - flip(a, 2))
-            legs.append((Lg, te(ground, (P[2] + a[2]) / Lg) * field(a, flip(P, 2))))
+            legs.append(
+                (Lg, fresnel(ground, (P[2] + a[2]) / Lg)[0] * field(a, flip(P, 2)))
+            )
         e = sum(g / L * np.exp(-2j * np.pi * L / LAM) for L, g in legs)
         total += K1 * s * e * e
     return total
