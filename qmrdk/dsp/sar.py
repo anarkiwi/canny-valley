@@ -5,13 +5,15 @@ import math
 
 import numba
 import numpy as np
-from scipy.fft import next_fast_len
+from scipy.fft import dct, idct, next_fast_len
 from scipy.signal import get_window
 
 from qmrdk.constants import C
 from qmrdk.dsp.convert import as_volts
 from qmrdk.dsp.range import (
+    apodize,
     centre_frequency,
+    centred_cosine,
     range_axis,
     range_spectrum,
     sweep_ramps,
@@ -49,7 +51,8 @@ def phase_history(
 
     `background`: "mean" subtracts the mean ramp over positions, an array
     (mean ramp `[Nu]` or `[P, Nu]` of an empty-scene scan) is subtracted, None
-    leaves the ramps unchanged.
+    leaves the ramps unchanged. A positive float limits mean subtraction
+    to cosine modes up to that raw range in metres.
     """
     ramps = sweep_ramps(as_volts(codes), sweep, cal, first_up)
     mean = ramps.mean(axis=(-3, -2))
@@ -57,6 +60,13 @@ def phase_history(
         if background != "mean":
             raise ValueError(f"unknown background {background!r}")
         mean = mean - mean.mean(axis=0)
+    elif isinstance(background, (int, float)):
+        if not np.isfinite(background) or background <= 0:
+            raise ValueError("background range must be finite and positive")
+        common = np.asarray(dct(mean.mean(axis=0)))
+        ranges = range_axis(2 * common.size, sweep, cal)[:-1]
+        common[ranges > background] = 0
+        mean = mean - idct(common)
     elif background is not None:
         mean = mean - np.asarray(background, dtype=np.float64)
     nu = mean.shape[-1]
@@ -140,6 +150,26 @@ def aperture_weights(window, n):
     return get_window(window, n, fftbins=False)
 
 
+class Aperture:
+    """Accumulate linear backprojections before pixelwise apodization."""
+
+    def __init__(self, window, n, shape):
+        self.weights = aperture_weights(None if window == "sva" else window, n)
+        self.uniform = np.zeros(shape, dtype=np.complex128)
+        self.cosine = centred_cosine(n) if window == "sva" else None
+        self.taper = None if self.cosine is None else np.zeros_like(self.uniform)
+
+    def add(self, ph, tx, rx, gx, gy, z, r_cal, positions=slice(None)):
+        """Add a slice of the full aperture and return its current image."""
+        sub = dataclasses.replace(ph, profiles=ph.profiles[positions])
+        args = sub, tx[positions], rx[positions], gx, gy, z, r_cal
+        backproject(*args, self.weights[positions], self.uniform)
+        if self.cosine is None:
+            return self.uniform
+        backproject(*args, self.cosine[positions], self.taper)
+        return apodize(self.uniform, self.taper)
+
+
 def sharpness(img):
     """Image sharpness `sum |I|^4 / (sum |I|^2)^2`."""
     p = np.abs(img) ** 2
@@ -168,11 +198,11 @@ def form_image(
     """
     tx, rx = geometry.antenna_positions(x_pos, cal)
     z = geometry.height if z is None else z
-    weights = aperture_weights(aperture_window, len(tx))
     best = None
     for up in (True, False) if cal.first_up is None else (cal.first_up,):
         ph = phase_history(codes, sweep, cal, up, background, window, zpad)
-        img = backproject(ph, tx, rx, gx, gy, z, cal.r_cal, weights)
+        aperture = Aperture(aperture_window, len(tx), (len(gy), len(gx)))
+        img = aperture.add(ph, tx, rx, gx, gy, z, cal.r_cal)
         s = sharpness(img)
         if best is None or s > best.sharpness:
             best = SarImage(img, np.asarray(gx), np.asarray(gy), z, up, s)

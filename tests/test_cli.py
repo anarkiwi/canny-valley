@@ -98,6 +98,29 @@ def _image(monkeypatch, path, *extra):
     return cli.main(argv), saved
 
 
+def test_window_options(capsys):
+    parser = cli.parser()
+    args = parser.parse_args(["sar", "demo", "--range-window", "none",
+                              "--aperture-window", "sva"])  # fmt: skip
+    assert args.range_window == "boxcar" and args.aperture_window == "sva"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["sar", "demo", "--range-window", "unknown"])
+    assert "argument --range-window" in capsys.readouterr().err
+
+
+def test_range_window(monkeypatch, change):
+    ref = ("--reference", str(change / "ref.npz"))
+
+    def width(*args):
+        code, saved = _image(monkeypatch, change, *ref, *args)
+        assert code == 0
+        img = saved[0][0][2]
+        cut = np.abs(img.image[:, np.argmin(np.abs(img.gx - NEW[0]))])
+        return np.count_nonzero(cut >= cut.max() / np.sqrt(2))
+
+    assert width("--range-window", "boxcar") < width()
+
+
 def test_change_image(monkeypatch, change):
     code, plain = _image(monkeypatch, change)
     assert code == 0 and plain[0][1]["labels"][0] == ""
@@ -295,3 +318,23 @@ def test_scan_manual_cv_records_timing(tmp_path, monkeypatch, attach, cal_path):
     assert cli.recorded_calibration(Recording(rec.codes, SWEEP, rec.t_host)) == (
         Calibration()
     )
+
+
+def test_focus_plane_and_background(monkeypatch, change):
+    code, saved = _image(
+        monkeypatch,
+        change,
+        "--focus-height",
+        "0",
+        "--background-range",
+        "2",
+        "--range-window",
+        "sva",
+        "--aperture-window",
+        "sva",
+    )
+    assert code == 0
+    img = saved[0][0][2]
+    assert img.z == 0 and np.isfinite(img.sharpness)
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["sar", "demo", "--background-range", "nan"])

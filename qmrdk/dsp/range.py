@@ -9,6 +9,19 @@ from qmrdk.dsp.convert import codes_to_volts, dbfs
 from qmrdk.dsp.segment import extract_ramps, ramp_length
 
 
+def centred_cosine(n):
+    """One cosine period centred on the sample midpoint, positive at the ends."""
+    return -np.cos(2 * np.pi * (np.arange(n) - (n - 1) / 2) / n)
+
+
+def apodize(uniform, cosine):
+    """Minimise |uniform - a * cosine| for real a in [0, 1] at each sample."""
+    power = np.abs(cosine) ** 2
+    dot = (uniform * cosine.conj()).real
+    scale = np.divide(dot, power, out=np.zeros_like(power), where=power > 0)
+    return uniform - np.clip(scale, 0, 1) * cosine
+
+
 def range_spectrum(ramps, window="hann", zpad=4):
     """Complex positive-half spectra `[..., Nfft // 2 + 1]` of ramps `[..., Nu]`.
 
@@ -17,11 +30,17 @@ def range_spectrum(ramps, window="hann", zpad=4):
     """
     ramps = np.asarray(ramps, dtype=np.float64)
     nu = ramps.shape[-1]
-    w = get_window(window, nu, fftbins=False)
     nfft = next_fast_len(nu * zpad, real=True)
-    spec = rfft((ramps - ramps.mean(axis=-1, keepdims=True)) * w, nfft)
+    centred = ramps - ramps.mean(axis=-1, keepdims=True)
+    if window == "sva":
+        spec = apodize(rfft(centred, nfft), rfft(centred * centred_cosine(nu), nfft))
+        gain = nu
+    else:
+        w = get_window(window, nu, fftbins=False)
+        spec = rfft(centred * w, nfft)
+        gain = w.sum()
     k = np.arange(nfft // 2 + 1)
-    return spec * (2.0 / w.sum() * np.exp(1j * np.pi * k * (nu - 1) / nfft))
+    return spec * (2.0 / gain * np.exp(1j * np.pi * k * (nu - 1) / nfft))
 
 
 def _bin_range(nfft, fs, sweep):

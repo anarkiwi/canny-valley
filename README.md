@@ -48,6 +48,7 @@ qmrdk sar scan --sim --scene yard --out artifacts/scan.npz    # simulated scan r
 qmrdk sar scan --out artifacts/scan.npz                       # board on USB, sled controller ($QMRDK_SLED or USB id)
 qmrdk sar scan --manual --out artifacts/scan.npz              # board on USB, radar moved by hand when prompted
 qmrdk sar image artifacts/scan.npz --cal cal.json --scene yard --out artifacts/scan.png
+qmrdk sar image artifacts/scan.npz --cal cal.json --background-range 3 --range-window sva --aperture-window sva --out artifacts/focused.png
 qmrdk sar image artifacts/scan2.npz --cal cal.json --reference artifacts/scan.npz --out artifacts/change.png  # change image
 qmrdk sar overlay artifacts/scan.npz --lat LAT --lon LON --bearing DEG --out artifacts/map.png  # on a LINZ aerial photo (key in untracked/linz_api_key)
 qmrdk calib target artifacts/scan.npz --cal cal.json --distance 5.0   # rough r_cal from one surveyed target

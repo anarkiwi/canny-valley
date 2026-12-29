@@ -143,20 +143,26 @@ def test_save_image(tmp_path, geom):
 
 
 @pytest.mark.parametrize(
-    "first_up, window, background", [(True, None, None), (None, "hann", "mean")]
+    "first_up, aperture, window, background",
+    [
+        (True, None, "hann", None),
+        (None, "hann", "boxcar", "mean"),
+        (None, "sva", "sva", None),
+    ],
 )
-def test_animate_accumulates(tmp_path, scanned, first_up, window, background):
+def test_animate_accumulates(tmp_path, scanned, first_up, aperture, window, background):
     geom, rec = scanned
     cal = dataclasses.replace(HW.calibration(SWEEP), first_up=first_up)
     gx, gy = grid((-2.0, 2.0, 2.0, 9.0), (0.2, 0.5))
     path = tmp_path / "anim.png"
     img = animate(
         path, geom, rec, cal, SWEEP, GEOMETRY, gx, gy, frames=4, dpi=40,
-        frame_ms=100, hold_ms=900, aperture_window=window, background=background,
+        frame_ms=100, hold_ms=900, aperture_window=aperture, background=background,
+        window=window,
     )  # fmt: skip
     ref = form_image(
         rec.codes, rec.x_pos, SWEEP, cal, GEOMETRY, gx, gy,
-        background=background, aperture_window=window,
+        background=background, aperture_window=aperture, window=window,
     )  # fmt: skip
     assert img.first_up == ref.first_up
     np.testing.assert_allclose(img.image, ref.image, rtol=1e-10, atol=0)
@@ -172,7 +178,8 @@ def test_animate_accumulates(tmp_path, scanned, first_up, window, background):
     assert durations == [100, 100, 100, 900]
     if background is None:
         iy, ix = divmod(int(np.abs(img.image).argmax()), gx.size)
-        assert abs(gx[ix]) <= 0.2 and abs(gy[iy] - 5.0) <= 0.5
+        assert abs(ix - np.argmin(np.abs(gx))) <= 1
+        assert abs(iy - np.argmin(np.abs(gy - 5.0))) <= 1
 
 
 def test_animate_more_frames_than_positions(tmp_path, scanned):

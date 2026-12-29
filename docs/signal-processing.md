@@ -452,6 +452,44 @@ position spacing and bistatic antenna offsets directly, and its cost
 (`positions × pixels`) is negligible at this aperture size. It is
 implemented as one numba kernel parallel over pixels.
 
+#### Choosing focus and sidelobe suppression
+
+`sar image`, `sar overlay` and `sar demo` accept the same focus controls.
+Use `--focus-height Z` to reconstruct a plane at a known height in metres
+above ground. The default is rail height for recordings and reflector
+height when available for the demo. A single rail does not resolve elevation.
+
+For distant broadside targets, use a matched empty-scene `--reference`
+with `sar image` if available. Otherwise try `--background-range R` when
+the dominant leakage lies below raw range R metres, including internal
+delay. Choose R below the nearest return of interest. This replaces
+full mean subtraction with a projection of the aperture mean onto the
+low DCT-II modes of the aligned ramp. Mode k corresponds to raw range
+`k fs c / (4 Nu mu)` where mu is sweep slope. Only modes at or below R
+are subtracted, before windowing. Mode spacing limits selectivity.
+Off-grid leakage can extend beyond the cutoff and targets near it can
+lose energy. Compare against `--background none` and `--background mean`.
+
+`--range-window` and `--aperture-window` independently accept Hann
+(default), `boxcar` (alias `none`), other unparameterised SciPy window
+names in lowercase, or `sva` for spatially variant apodization.
+For each axis of length N, compute the uniform response U and the
+response V weighted by `-cos(2 pi (n - (N-1)/2) / N)`. Select the
+minimum-magnitude complex result along the segment from uniform to
+cosine-tapered weighting.
+
+```
+a = clip(real(U conj(V)) / |V|², 0, 1)   (0 when V = 0)
+output = U - a V
+```
+
+Range SVA acts per FFT bin before interpolation. Aperture SVA combines
+two backprojections per pixel using the full scan's position indices,
+including during animation. It costs a second backprojection. SVA can
+retain the narrow main lobe of a rectangular window while suppressing
+isolated sidelobes. Its nonlinear response can attenuate overlapping
+echoes. Use fixed windows for quantitative amplitude comparisons.
+
 ### 11.4 Performance
 
 | Quantity | Expression | `L` = 0.85 m, `B` = 100 MHz |

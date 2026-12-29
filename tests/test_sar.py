@@ -256,3 +256,114 @@ def test_default_grid():
     np.testing.assert_allclose(np.diff(gx), SWEEP.lam * 6.0 / (4 * 1.5))
     assert gx[0] == -1.0 and gx[-1] <= 1.0 and gy[0] == 2.0 and gy[-1] <= 10.0
     assert np.array_equal(default_grid(SWEEP, x_pos, (-1.0, 1.0), (2.0, 10.0))[0], gx)
+
+
+def test_selective_background_preserves_broadside():
+    x_pos = np.linspace(0, 0.85, 30)
+    tx, rx = GEOMETRY.antenna_positions(x_pos, CAL)
+    target = np.array([[0.425, 20, 1]])
+    tau = ideal.bistatic_tau(target, tx, rx, CAL.r_cal)
+    nu = ramp_length(CAL.nr(SWEEP), CAL.ng)
+    leak_range = C * CAL.fs / (2 * SWEEP.slope * nu)
+    echo = ideal.if_signal(N, SWEEP, CAL.fs, CAL.n0, True, tau, [0.1])
+    leak = ideal.if_signal(
+        N, SWEEP, CAL.fs, CAL.n0, True, ideal.range_tau([leak_range]), [1.0]
+    )
+    data = ideal.to_codes(echo + leak)
+    gx = target[0, 0] + np.arange(-300, 301) * 0.01
+
+    def response(codes, background):
+        img = form_image(
+            codes,
+            x_pos,
+            SWEEP,
+            CAL,
+            GEOMETRY,
+            gx,
+            target[0, 1:2],
+            background=background,
+        )
+        return np.abs(img.image[0])
+
+    clean = response(echo, None)
+    selective = response(data, 2 * leak_range)
+    assert response(data, "mean").max() < clean.max() / 4
+    np.testing.assert_allclose(selective, clean, atol=clean.max() * 0.01)
+    ph = phase_history(data, SWEEP, CAL, True, background=2 * leak_range)
+    assert np.abs(ph.profiles[:, ph.r_axis < 2 * leak_range]).max() < 0.01
+    with pytest.raises(ValueError, match="background range"):
+        phase_history(data, SWEEP, CAL, True, background=-1.0)
+
+
+def test_sva_point_response(dense):
+    x_pos, codes = dense
+    offset = np.arange(-500, 501) * 0.01
+
+    def cuts(window):
+        def cut(gx, gy):
+            img = form_image(
+                codes,
+                x_pos,
+                SWEEP,
+                CAL,
+                GEOMETRY,
+                gx,
+                gy,
+                background=None,
+                aperture_window=window,
+                window=window,
+                zpad=16,
+            )
+            return np.abs(img.image.ravel())
+
+        return cut(TARGET[0] + offset, TARGET[1:2]), cut(TARGET[:1], TARGET[1] + offset)
+
+    for adaptive, rectangular, hann in zip(cuts("sva"), cuts("boxcar"), cuts("hann")):
+        half = np.flatnonzero(rectangular[500:] < rectangular.max() / np.sqrt(2))[0]
+        assert abs(np.argmax(adaptive) - 500) <= half / 2
+        assert _three_db_width(adaptive**2, 0.01) == pytest.approx(
+            _three_db_width(rectangular**2, 0.01), rel=0.05
+        )
+        assert _three_db_width(adaptive**2, 0.01) < _three_db_width(hann**2, 0.01)
+        outer = np.abs(offset) > 3 * half * 0.01
+        assert (
+            adaptive[outer].max() / adaptive.max()
+            < rectangular[outer].max() / rectangular.max() / 10
+        )
+
+
+@pytest.mark.parametrize("ratio", [1.0, 0.5])
+def test_sva_resolves_pair(ratio):
+    step = SWEEP.lam_min / 4
+    cell = SWEEP.lam * TARGET[1] / (2 * step * 51)
+    points = TARGET + np.array([[-cell, 0, 0], [cell, 0, 0]])
+    x_pos = step * np.arange(51)
+    tx, rx = GEOMETRY.antenna_positions(x_pos, CAL)
+    tau = ideal.bistatic_tau(points, tx, rx, CAL.r_cal)
+    codes = ideal.to_codes(
+        ideal.if_signal(N, SWEEP, CAL.fs, CAL.n0, True, tau, [0.5, ratio * 0.5])
+    )
+    gx = TARGET[0] + cell * np.linspace(-2, 2, 401)
+
+    def response(window):
+        return np.abs(
+            form_image(
+                codes,
+                x_pos,
+                SWEEP,
+                CAL,
+                GEOMETRY,
+                gx,
+                TARGET[1:2],
+                background=None,
+                window=window,
+                aperture_window=window,
+            ).image[0]
+        )
+
+    adaptive = response("sva")
+    hann = response("hann")
+    assert adaptive[200] < min(adaptive[100], adaptive[300]) / np.sqrt(2)
+    assert hann[200] > min(hann[100], hann[300]) / np.sqrt(2)
+    for part, point in zip(np.split(np.arange(400), 2), points):
+        assert abs(gx[part[np.argmax(adaptive[part])]] - point[0]) < cell / 2
