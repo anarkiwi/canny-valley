@@ -19,8 +19,8 @@ selects its CV path when the firmware field starts with `CV`
 | `firmware/radar/core/` | portable C: SCPI command set (libscpi), HMC703 words and register values (`synth.c`), per-sample scheduler run from the sample ISR (`isr_sched.h`), block framing and output (`radar.c`), exact fixed-point formatting (`fmt.c`); hardware access only through `hal.h` |
 | `firmware/radar/test/` | host tests of the core with a fake board (doctest, gcovr): register sequences, trigger instants, frame alignment, block and hex output, errors |
 | `firmware/radar/pic/` | board layer: pins, PPS, SPI1/SPI2, sample ISR, Timer1 tick, Timer2 edge counter, TinyUSB USBTMC/USB488 device and descriptors |
-| `firmware/radar/lib/` | TinyUSB and libscpi, pinned git submodules |
-| `firmware/radar/patches/tinyusb/` | fixes to TinyUSB, applied to copies at build time (the submodule stays pristine) |
+| `firmware/radar/lib/` | TinyUSB and libscpi, checksum-verified releases in the firmware image |
+| `firmware/radar/patches/tinyusb/` | fixes to TinyUSB, applied to copies at build time (the release stays pristine) |
 | `tools/isr_cycles.py` | best/worst-case cycle count of the sample ISR from `build/radar/isr.lst` |
 | `tools/flash.sh` | build at the checked-out commit and program with a PICkit 5 ([programming.md](programming.md)) |
 | `tools/bench.py` | antenna-free bench checks with RF muted, JSON report in `artifacts/bench/` |
@@ -29,9 +29,9 @@ selects its CV path when the firmware field starts with `CV`
 Interrupt priorities: sample clock (Timer2) 7, USB 4, millisecond tick
 lowest.
 
-Upstream TinyUSB now compares the 8-bit bTag of `INITIATE_ABORT_BULK_IN`/`_OUT`
-correctly, so the former bTag patch is gone; `patches/tinyusb/` is kept empty
-for future fixes.
+The firmware Dockerfile pins TinyUSB and libscpi by release name and archive
+SHA-256. The USBTMC abort handlers must compare all eight bits of bTag.
+Keep the patch until both handlers do so in the selected TinyUSB release.
 
 ## Sample clock
 

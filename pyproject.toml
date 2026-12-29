@@ -47,4 +47,3 @@ strict-reasons = true
 vectorize = true
 
 [tool.pysayme.exclude]
-"firmware/radar/lib/*" = "vendored third-party submodules (tinyusb, scpi-parser)"
