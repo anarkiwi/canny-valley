@@ -4,3 +4,4 @@ artifacts
 untracked
 **/__pycache__
 firmware/build
+firmware/radar/lib/

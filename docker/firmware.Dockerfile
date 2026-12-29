@@ -26,7 +26,15 @@ RUN mkdir -p /usr/local/include/doctest && curl -fsSL -o /usr/local/include/doct
     https://raw.githubusercontent.com/doctest/doctest/v${DOCTEST}/doctest/doctest.h
 COPY --from=xc16 /opt/xc16 /opt/xc16
 
+FROM tools AS libraries
+ADD --checksum=sha256:b7cdf35c5ccefb0f61640aff94a732ab4ebcb21498201e4a161545891b23ba01 https://github.com/hathach/tinyusb/archive/refs/tags/0.21.0.tar.gz /tmp/tinyusb.tar.gz
+ADD --checksum=sha256:33cfe94878682d24d01736310c4047e311f6d0babef91b9bfc2f78f878bee825 https://github.com/j123b567/scpi-parser/archive/refs/tags/v3.0.0.tar.gz /tmp/scpi-parser.tar.gz
+RUN mkdir -p /deps/tinyusb /deps/scpi-parser && \
+    tar xzf /tmp/tinyusb.tar.gz --strip-components=1 -C /deps/tinyusb tinyusb-0.21.0/src && \
+    tar xzf /tmp/scpi-parser.tar.gz --strip-components=1 -C /deps/scpi-parser scpi-parser-3.0.0/libscpi
+
 FROM tools
+COPY --from=libraries /deps /work/firmware/radar/lib
 WORKDIR /work/firmware
 COPY firmware /work/firmware
 CMD ["make", "all"]

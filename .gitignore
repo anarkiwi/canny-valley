@@ -8,3 +8,4 @@ __pycache__/
 .coverage.*
 build/
 .claude/worktrees/
+firmware/radar/lib/
