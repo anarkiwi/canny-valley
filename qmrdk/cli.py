@@ -8,6 +8,7 @@ import pathlib
 import sys
 
 import numpy as np
+from scipy.signal import get_window
 
 from qmrdk import basemap
 from qmrdk.config import Calibration, ScanGeometry, Sweep
@@ -133,10 +134,12 @@ def _form(args, rec, cal, extent):
         rec.geometry or ScanGeometry(),
         gx,
         gy,
+        z=args.focus_height,
         background=_background(
             args, "none" if getattr(args, "reference", None) else "mean"
         ),
         aperture_window=args.aperture_window,
+        window=args.range_window,
     )
 
 
@@ -263,6 +266,8 @@ def _overlay(args):
 
 
 def _background(args, default="none"):
+    if args.background_range is not None:
+        return args.background_range
     background = args.background or default
     return None if background == "none" else background
 
@@ -287,13 +292,16 @@ def _demo(args):
         cal = Calibration.load(args.cal)
     extent = scene_extent(scene, rec.x_pos)
     gx, gy = grid(extent, args.pixel)
-    z = reflector_height(geom, geometry.height)
+    z = args.focus_height
+    if z is None:
+        z = reflector_height(geom, geometry.height)
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     img = animate(
         out, geom, rec, cal, sweep, geometry, gx, gy, z, args.frames,
         dynamic_range=args.dynamic_range, extent=extent,
         background=_background(args), aperture_window=args.aperture_window,
+        window=args.range_window,
     )  # fmt: skip
     final = out.with_name(f"{out.stem}_final.png")
     save_image(
@@ -532,15 +540,52 @@ def _sim_options(p, seed=0):
     p.add_argument("--gain", type=float, help="simulated IF gain, V/sqrt(W)")
 
 
+def _window(name):
+    if name == "none":
+        return "boxcar"
+    if name != "sva":
+        try:
+            get_window(name, 1, fftbins=False)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
+    return name
+
+
+def _positive_range(value):
+    metres = float(value)
+    if not np.isfinite(metres) or metres <= 0:
+        raise argparse.ArgumentTypeError("expected a finite positive range")
+    return metres
+
+
 def _imaging_options(p, background, window):
     p.add_argument(
         "--pixel", type=float, nargs=2, default=(0.05, 0.25), metavar=("DX", "DY")
     )
+    p.add_argument(
+        "--focus-height", type=float, help="height of reconstruction plane in metres"
+    )
     p.add_argument("--dynamic-range", type=float, default=40.0, help="dB")
     p.add_argument(
-        "--aperture-window", default=window, help="scipy window over positions"
+        "--aperture-window",
+        type=_window,
+        default=window,
+        help="SciPy window over positions (default %(default)s), none or sva",
     )
     p.add_argument(
+        "--range-window",
+        type=_window,
+        default="hann",
+        help="SciPy window over ramp samples (default %(default)s), none or sva",
+    )
+    group = p.add_mutually_exclusive_group()
+    group.add_argument(
+        "--background-range",
+        type=_positive_range,
+        metavar="METRES",
+        help="subtract the aperture mean only in low cosine modes up to this raw range",
+    )
+    group.add_argument(
         "--background",
         choices=("mean", "none"),
         default=background,

@@ -17,8 +17,7 @@ from tqdm import tqdm
 
 from qmrdk.dsp.sar import (
     SarImage,
-    aperture_weights,
-    backproject,
+    Aperture,
     form_image,
     phase_history,
     sharpness,
@@ -422,10 +421,11 @@ def animate(
     extent=None,
     background="mean",
     aperture_window="hann",
+    window="hann",
 ):
     """APNG of truth | SAR while the aperture grows: frame k shows the image
     of the first ceil(k P / frames) positions, accumulated chunk by chunk.
-    `background` and `aperture_window` are as for `form_image`.
+    `background`, `aperture_window` and `window` are as for `form_image`.
 
     Returns the full-aperture `SarImage`.
     """
@@ -435,12 +435,12 @@ def animate(
     if up is None:
         up = form_image(
             rec.codes, x_pos, sweep, cal, geometry, gx, gy, z,
-            background=background, aperture_window=aperture_window,
+            background=background, aperture_window=aperture_window, window=window,
         ).first_up  # fmt: skip
-    ph = phase_history(rec.codes, sweep, cal, up, background)
+    ph = phase_history(rec.codes, sweep, cal, up, background, window)
     tx, rx = geometry.antenna_positions(x_pos, cal)
-    w = aperture_weights(aperture_window, x_pos.size)
-    acc = np.zeros((len(gy), len(gx)), dtype=np.complex128)
+    aperture = Aperture(aperture_window, x_pos.size, (len(gy), len(gx)))
+    acc = aperture.uniform
     img = SarImage(acc, np.asarray(gx), np.asarray(gy), z, up, 0.0)
     fig, axes, im = _figure(
         geom, geometry, x_pos, sweep.lam, img, dynamic_range, dpi, extent
@@ -455,8 +455,7 @@ def animate(
     bounds = np.unique(np.ceil(np.arange(1, frames + 1) * x_pos.size / frames))
     rgb, lo = [], 0
     for hi in tqdm(bounds.astype(int), desc="frames", unit="frame"):
-        sub = dataclasses.replace(ph, profiles=ph.profiles[lo:hi])
-        backproject(sub, tx[lo:hi], rx[lo:hi], gx, gy, z, cal.r_cal, w[lo:hi], acc)
+        acc = aperture.add(ph, tx, rx, gx, gy, z, cal.r_cal, slice(lo, hi))
         lo = hi
         im.set_data(to_db(acc, dynamic_range))
         for used, sled in marks:
@@ -466,4 +465,4 @@ def animate(
         fig.canvas.draw()
         rgb.append(np.array(fig.canvas.buffer_rgba())[..., :3])
     write_apng(path, rgb, [frame_ms] * (len(rgb) - 1) + [hold_ms])
-    return dataclasses.replace(img, sharpness=sharpness(acc))
+    return dataclasses.replace(img, image=acc, sharpness=sharpness(acc))
